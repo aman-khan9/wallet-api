@@ -6,8 +6,11 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.function.Supplier;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectWriter;
+import com.fasterxml.jackson.databind.cfg.JsonNodeFeature;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -22,19 +25,24 @@ class IdempotencyService {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
     private final ObjectMapper json;
+    private final ObjectWriter sortedJson;
 
     IdempotencyService(JdbcTemplate jdbc, TransactionTemplate transaction, ObjectMapper json) {
         this.jdbc = jdbc;
         this.transaction = transaction;
         this.json = json;
+        this.sortedJson = json.writer().with(JsonNodeFeature.WRITE_PROPERTIES_SORTED);
     }
 
     ResponseEntity<?> execute(String key, String path, JsonNode request, Supplier<?> operation) {
         if (key == null) {
             return ResponseEntity.ok(operation.get());
         }
+        if (key.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Idempotency-Key must not be blank");
+        }
 
-        String hash = requestHash(path, request);
+        String hash = requestHash(path, sortedBody(request));
         StoredResponse response;
         try {
             response = transaction.execute(status -> {
@@ -57,7 +65,8 @@ class IdempotencyService {
                     """, (row, index) -> new StoredResponse(
                     row.getString("request_hash"), row.getInt("status_code"), row.getString("response_body")), key);
         }
-        if (!hash.equals(response.requestHash())) {
+        // Existing rows used the original field order when computing the hash.
+        if (!hash.equals(response.requestHash()) && !requestHash(path, request.toString()).equals(response.requestHash())) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
                     "Idempotency key was already used for a different request");
         }
@@ -65,7 +74,15 @@ class IdempotencyService {
                 .body(response.body());
     }
 
-    private String requestHash(String path, JsonNode body) {
+    private String sortedBody(JsonNode body) {
+        try {
+            return sortedJson.writeValueAsString(body);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Could not serialize the request for hashing", exception);
+        }
+    }
+
+    private String requestHash(String path, String body) {
         try {
             var digest = MessageDigest.getInstance("SHA-256");
             return HexFormat.of().formatHex(digest.digest((path + "\n" + body).getBytes(StandardCharsets.UTF_8)));

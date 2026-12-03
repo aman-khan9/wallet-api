@@ -214,6 +214,11 @@ class WalletApplicationTests {
         keyedTransfer("transfer-replay", fromId, toId, 400)
                 .andExpect(status().isOk())
                 .andExpect(content().string(response));
+        mvc.perform(post("/transfers").header("Idempotency-Key", "transfer-replay")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":400,\"toId\":%d,\"fromId\":%d}".formatted(toId, fromId)))
+                .andExpect(status().isOk())
+                .andExpect(content().string(response));
         assertBalance(fromId, 600);
         assertBalance(toId, 400);
     }
@@ -257,6 +262,25 @@ class WalletApplicationTests {
                 .andExpect(status().isUnprocessableEntity());
         assertBalance(fromId, 600);
         assertBalance(toId, 400);
+    }
+
+    @Test
+    void rejectsBlankIdempotencyKey() throws Exception {
+        long id = createAccount();
+        mvc.perform(post("/accounts/{id}/deposit", id).header("Idempotency-Key", " ")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"amount\":200}"))
+                .andExpect(status().isBadRequest());
+        assertBalance(id, 0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"amount\":200,\"amount\":300}", "{\"amount\":200} {}"})
+    void rejectsAmbiguousJson(String body) throws Exception {
+        long id = createAccount();
+        mvc.perform(post("/accounts/{id}/deposit", id)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest());
+        assertBalance(id, 0);
     }
 
     @Test

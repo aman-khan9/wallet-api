@@ -1,18 +1,42 @@
 # Wallet service
 
-Run from the project root with `./mvnw spring-boot:run`.
+A Spring Boot API for creating accounts, depositing and transferring paise, and reading balances.
 
-## Verify persistence across restarts
+## Run and test
 
-The app uses H2 file mode at `./data/wallet`, relative to the directory where you start it. Account balances survive restarts when you launch the app from the same directory.
+Requires Java 17 or later. Run from the project root.
 
-1. Start the app. In a separate PowerShell window, create an account and deposit 500 paise.
+| Task | macOS / Linux | Windows |
+| --- | --- | --- |
+| Run | `./mvnw spring-boot:run` | `.\mvnw.cmd spring-boot:run` |
+| Test | `./mvnw test` | `.\mvnw.cmd test` |
 
-   ```powershell
-   $account = Invoke-RestMethod -Method Post -Uri http://localhost:8080/accounts
-   $url = "http://localhost:8080/accounts/$($account.id)"
-   Invoke-RestMethod -Method Post -Uri "$url/deposit" -ContentType application/json -Body '{"amount":500}'
-   ```
+## Endpoints
 
-2. Stop the app with Ctrl+C and rerun `./mvnw spring-boot:run` from the project root.
-3. In the same PowerShell window you used to create the account, run `Invoke-RestMethod -Uri $url`. Confirm the account still shows a balance of 500 paise.
+The examples use account IDs 1 and 2. Run the create command twice and substitute the IDs returned by the API.
+
+| Endpoint | Example |
+| --- | --- |
+| `POST /accounts` | `curl -X POST http://localhost:8080/accounts` |
+| `POST /accounts/{id}/deposit` | `curl -X POST http://localhost:8080/accounts/1/deposit -H 'Content-Type: application/json' -d '{"amount":500}'` |
+| `POST /transfers` | `curl -X POST http://localhost:8080/transfers -H 'Content-Type: application/json' -H 'Idempotency-Key: transfer-example-1' -d '{"fromId":1,"toId":2,"amount":300}'` |
+| `GET /accounts/{id}` | `curl http://localhost:8080/accounts/1` |
+
+## Design decisions
+
+- Amounts and balances use Java `long` and SQL `BIGINT` in whole paise.
+- The debit uses a conditional `UPDATE` with `balance >= amount` so concurrent transfers cannot overdraw an account.
+- Debit and credit run in one transaction. Transfers update the lower account ID first to keep row lock acquisition in the same order.
+- H2 stores data at `./data/wallet` relative to the launch directory. Tests use in-memory H2.
+- Deposits and transfers accept an optional `Idempotency-Key`. The response and balance changes commit together. Retrying a successful request with the same key replays its response. Changing the request returns `422`. Refusals leave the key available for retry.
+
+## What's done / what's not
+
+- Done. All four endpoints, file persistence, idempotency, and integration tests for validation, rollback, replay, and concurrent transfers.
+- Not included. Authentication or payment-provider integration.
+
+To verify persistence, create an account and deposit 500 paise. Stop the app with Ctrl+C, restart it from the project root, and use the same account ID in the balance command. Confirm the balance is still 500 paise.
+
+## What I'd change with more time
+
+I'd add an append-only ledger table so every movement is auditable and balances can be reconciled against the ledger.
