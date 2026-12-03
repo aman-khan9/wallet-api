@@ -2,22 +2,29 @@ package com.example.wallet;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 class TransferController {
     private final AccountService service;
+    private final IdempotencyService idempotency;
 
-    TransferController(AccountService service) {
+    TransferController(AccountService service, IdempotencyService idempotency) {
         this.service = service;
+        this.idempotency = idempotency;
     }
 
     @PostMapping("/transfers")
-    AccountService.TransferBalances transfer(@RequestBody JsonNode request) {
-        return service.transfer(readLong(request, "fromId"), readLong(request, "toId"), readLong(request, "amount"));
+    ResponseEntity<?> transfer(@RequestBody JsonNode request,
+            @RequestHeader(name = "Idempotency-Key", required = false) String key) {
+        return idempotency.execute(key, "/transfers", request,
+                () -> service.transfer(readLong(request, "fromId"), readLong(request, "toId"),
+                        readLong(request, "amount")));
     }
 
     private long readLong(JsonNode request, String field) {

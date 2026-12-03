@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:wallet-tests")
@@ -197,6 +198,85 @@ class WalletApplicationTests {
             total += balance;
         }
         assertEquals(30_000L, total);
+    }
+
+    @Test
+    void repeatedTransferReturnsStoredResponseAndMovesMoneyOnce() throws Exception {
+        long fromId = createAccount();
+        long toId = createAccount();
+        fund(fromId, 1_000);
+
+        String response = keyedTransfer("transfer-replay", fromId, toId, 400)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fromBalance").value(600))
+                .andExpect(jsonPath("$.toBalance").value(400))
+                .andReturn().getResponse().getContentAsString();
+        keyedTransfer("transfer-replay", fromId, toId, 400)
+                .andExpect(status().isOk())
+                .andExpect(content().string(response));
+        assertBalance(fromId, 600);
+        assertBalance(toId, 400);
+    }
+
+    @Test
+    void concurrentRequestsWithSameKeyMoveMoneyOnce() throws Exception {
+        long fromId = createAccount();
+        long toId = createAccount();
+        fund(fromId, 1_000);
+
+        var executor = Executors.newFixedThreadPool(2);
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        try {
+            java.util.concurrent.Callable<String> request = () -> {
+                ready.countDown();
+                start.await();
+                return keyedTransfer("transfer-concurrent", fromId, toId, 400)
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            };
+            var first = executor.submit(request);
+            var second = executor.submit(request);
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            assertEquals(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS));
+        } finally {
+            executor.shutdownNow();
+        }
+        assertBalance(fromId, 600);
+        assertBalance(toId, 400);
+    }
+
+    @Test
+    void transferKeyWithDifferentAmountReturns422() throws Exception {
+        long fromId = createAccount();
+        long toId = createAccount();
+        fund(fromId, 1_000);
+
+        keyedTransfer("transfer-conflict", fromId, toId, 400).andExpect(status().isOk());
+        keyedTransfer("transfer-conflict", fromId, toId, 100)
+                .andExpect(status().isUnprocessableEntity());
+        assertBalance(fromId, 600);
+        assertBalance(toId, 400);
+    }
+
+    @Test
+    void repeatedDepositReturnsOriginalBalance() throws Exception {
+        long id = createAccount();
+        var request = post("/accounts/{id}/deposit", id)
+                .header("Idempotency-Key", "deposit-replay")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"amount\":200}");
+        mvc.perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.balance").value(200));
+        mvc.perform(post("/accounts/{id}/deposit", id)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"amount\":300}"))
+                .andExpect(status().isOk());
+        mvc.perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.balance").value(200));
+        assertBalance(id, 500);
+    }
+
+    private ResultActions keyedTransfer(String key, long fromId, long toId, long amount) throws Exception {
+        return mvc.perform(post("/transfers").header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"fromId\":%d,\"toId\":%d,\"amount\":%d}".formatted(fromId, toId, amount)));
     }
 
     private ResultActions transfer(long fromId, long toId, long amount) throws Exception {

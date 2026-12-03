@@ -3,3 +3,10 @@ CREATE TABLE IF NOT EXISTS account (
     balance BIGINT NOT NULL DEFAULT 0,
     CHECK (balance >= 0)
 );
+
+CREATE TABLE IF NOT EXISTS idempotency_key (
+    "key" VARCHAR PRIMARY KEY,
+    request_hash VARCHAR NOT NULL,
+    status_code INT NOT NULL,
+    response_body VARCHAR NOT NULL
+);
