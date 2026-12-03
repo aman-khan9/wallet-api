@@ -36,4 +36,41 @@ class AccountService {
     private ResponseStatusException accountNotFound(long id) {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "Account " + id + " not found");
     }
+
+    @Transactional
+    public TransferBalances transfer(long fromId, long toId, long amount) {
+        if (amount <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Amount must be positive");
+        }
+        if (fromId == toId) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Accounts must differ");
+        }
+
+        if (fromId < toId) {
+            debitForTransfer(fromId, toId, amount);
+            creditForTransfer(fromId, toId, amount);
+        } else {
+            creditForTransfer(fromId, toId, amount);
+            debitForTransfer(fromId, toId, amount);
+        }
+        return new TransferBalances(get(fromId).balance(), get(toId).balance());
+    }
+
+    private void debitForTransfer(long fromId, long toId, long amount) {
+        if (repository.debit(fromId, amount) == 0) {
+            get(fromId);
+            get(toId);
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Insufficient funds");
+        }
+    }
+
+    private void creditForTransfer(long fromId, long toId, long amount) {
+        if (repository.deposit(toId, amount) == 0) {
+            get(toId);
+            get(fromId);
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Balance would exceed the maximum");
+        }
+    }
+
+    record TransferBalances(long fromBalance, long toBalance) {}
 }

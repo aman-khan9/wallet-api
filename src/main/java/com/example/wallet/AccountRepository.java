@@ -31,4 +31,9 @@ class AccountRepository {
         return jdbc.update("UPDATE account SET balance = balance + ? WHERE id = ? AND balance <= ?",
                 amount, id, Long.MAX_VALUE - amount);
     }
+
+    int debit(long id, long amount) {
+        return jdbc.update("UPDATE account SET balance = balance - ? WHERE id = ? AND balance >= ?",
+                amount, id, amount);
+    }
 }
