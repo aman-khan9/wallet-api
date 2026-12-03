@@ -2,6 +2,8 @@ package com.example.wallet;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -68,32 +70,51 @@ class WalletApplicationTests {
     }
 
     @Test
-    void transfersMoneyAndReturnsBothUpdatedBalances() throws Exception {
+    void successfulTransfer() throws Exception {
         long fromId = createAccount();
         long toId = createAccount();
-        fund(fromId, 500);
-        fund(toId, 100);
+        fund(fromId, 10_000);
 
-        transfer(fromId, toId, 300)
+        transfer(fromId, toId, 3_000)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.fromBalance").value(200))
-                .andExpect(jsonPath("$.toBalance").value(400));
-        assertBalance(fromId, 200);
-        assertBalance(toId, 400);
+                .andExpect(jsonPath("$.fromBalance").value(7_000))
+                .andExpect(jsonPath("$.toBalance").value(3_000));
+        assertBalance(fromId, 7_000);
+        assertBalance(toId, 3_000);
     }
 
     @Test
-    void rollsBackCreditWhenTheSourceHasInsufficientFunds() throws Exception {
+    void refusedTransferLeavesBalancesUnchanged() throws Exception {
+        // Create the destination first so the transaction must roll back its credit.
         long toId = createAccount();
         long fromId = createAccount();
-        fund(fromId, 500);
-        fund(toId, 100);
+        fund(fromId, 1_000);
 
-        transfer(fromId, toId, 501)
+        transfer(fromId, toId, 5_000)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").value("Insufficient funds"));
-        assertBalance(fromId, 500);
-        assertBalance(toId, 100);
+        assertBalance(fromId, 1_000);
+        assertBalance(toId, 0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0, -1})
+    void rejectsNonPositiveTransferAmount(long amount) throws Exception {
+        long fromId = createAccount();
+        long toId = createAccount();
+
+        transfer(fromId, toId, amount)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Amount must be positive"));
+    }
+
+    @Test
+    void rejectsSameAccountTransfer() throws Exception {
+        long id = createAccount();
+
+        transfer(id, id, 1)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Accounts must differ"));
     }
 
     @Test
